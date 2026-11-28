@@ -894,4 +894,21 @@ class GroupController extends Controller
             'members' => $members,
         ];
     }
+
+    public function updatePermissions(Request $request, Chat $chat)
+    {
+        abort_unless($chat->type === 'group', 404);
+
+        // use whatever you already use for "is this user an admin/owner?"
+        abort_unless($this->isGroupAdmin($chat, $request->user()), 403, 'Only group admins can change this.');
+
+        $data = $request->validate([
+            'allow_status_tag' => ['required', 'boolean'],
+        ]);
+
+        $chat->update(['allow_status_tag' => $data['allow_status_tag']]);
+
+        // same shape the other group endpoints return, so the app can merge it
+        return response()->json(['group' => $this->groupPayload($chat->fresh(), $request->user())]);
+    }
 }

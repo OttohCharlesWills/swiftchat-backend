@@ -21,6 +21,8 @@ return new class extends Migration
 
             $table->boolean('view_once')->default(false);
             $table->timestamp('purge_after')->nullable();
+            $table->json('mentions')->nullable();          // [{user_id, name}]
+            $table->boolean('mention_all')->default(false); // @everyone
 
             $table->foreignId('sticker_id')->nullable()->constrained('stickers')->nullOnDelete();
 

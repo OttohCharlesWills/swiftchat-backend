@@ -28,6 +28,8 @@ class Message extends Model
         'update_preview',
         'sticker_id',
         'is_edited',
+        'mentions',
+        'mention_all',
     ];
 
     protected $casts = [
@@ -36,6 +38,9 @@ class Message extends Model
         'deleted_at' => 'datetime',
         'is_deleted' => 'boolean',
         'update_preview' => 'array',
+        // @mentions in group chats: [{user_id, name}] and @everyone
+        'mentions' => 'array',
+        'mention_all' => 'boolean',
     ];
 
     public function chat()
@@ -64,17 +69,17 @@ class Message extends Model
     }
 
     public function sticker()
-{
-    return $this->belongsTo(\App\Models\Sticker::class);
-}
+    {
+        return $this->belongsTo(\App\Models\Sticker::class);
+    }
 
-public function reactions()
-{
-    return $this->hasMany(MessageReaction::class);
-}
+    public function reactions()
+    {
+        return $this->hasMany(MessageReaction::class);
+    }
 
-public function views()
-{
-    return $this->hasMany(MessageView::class);
-}
+    public function views()
+    {
+        return $this->hasMany(MessageView::class);
+    }
 }

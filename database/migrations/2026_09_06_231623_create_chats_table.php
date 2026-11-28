@@ -14,6 +14,7 @@ return new class extends Migration
             $table->enum('type', ['private', 'group'])->default('private');
             $table->string('name')->nullable();       // only used for group chats
             $table->string('group_avatar')->nullable(); // only used for group chats
+            $table->boolean('allow_status_tag')->default(true);
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
 
             $table->timestamps();
