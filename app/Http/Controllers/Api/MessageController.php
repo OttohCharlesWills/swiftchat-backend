@@ -259,6 +259,14 @@ class MessageController extends Controller
 
             // "View once": only for photos and voice notes.
             'view_once' => 'nullable|boolean',
+
+            // @MENTIONS (group chats only): the people who were tagged
+            // ([{user_id, name}]) and "@everyone" (admins only - checked in
+            // resolveMentions, never trusted from the app).
+            'mentions' => 'nullable|array|max:50',
+            'mentions.*.user_id' => 'required_with:mentions|integer',
+            'mentions.*.name' => 'required_with:mentions|string|max:100',
+            'mention_all' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -339,6 +347,12 @@ class MessageController extends Controller
             && $request->boolean('view_once');
 
         // --------------------------------------------------------
+        // @MENTIONS (group text messages only)
+        // --------------------------------------------------------
+
+        [$mentions, $mentionAll] = $this->resolveMentions($request, $chat, $type);
+
+        // --------------------------------------------------------
         // CREATE MESSAGE
         // --------------------------------------------------------
 
@@ -356,6 +370,8 @@ class MessageController extends Controller
                 : null,
             'is_deleted' => false,
             'deleted_for_user_ids' => null,
+            'mentions' => $mentions ?: null,
+            'mention_all' => $mentionAll,
         ]);
 
         // VIEW ONCE is set with forceFill, so it is saved even if
@@ -469,6 +485,69 @@ class MessageController extends Controller
     }
 
     // ============================================================
+    // @MENTIONS
+    // ============================================================
+
+    /**
+     * Works out who a group message really tags. The app can send anything,
+     * so nothing is trusted:
+     *
+     *  - only TEXT messages in a GROUP can tag people
+     *  - only people who are members of THIS group (not yourself)
+     *  - the "@Name" has to be in the text
+     *  - "@everyone" only counts when the sender is a group admin / owner
+     *
+     * Returns [mentions, mentionAll]:
+     *   mentions    = [['user_id' => 5, 'name' => 'John'], ...]
+     *   mentionAll  = true / false
+     */
+    private function resolveMentions(Request $request, Chat $chat, string $type): array
+    {
+        if (($chat->type ?? 'private') !== 'group' || $type !== 'text') {
+            return [[], false];
+        }
+
+        $senderId = (int) $request->user()->id;
+        $body = (string) $request->input('body', '');
+
+        $memberIds = $chat->participants()
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $mentions = [];
+        $seen = [];
+
+        foreach ((array) $request->input('mentions', []) as $m) {
+            $id = (int) ($m['user_id'] ?? 0);
+            $name = trim((string) ($m['name'] ?? ''));
+
+            if ($id === 0 || $id === $senderId || $name === '' || isset($seen[$id])) {
+                continue;
+            }
+
+            if (!in_array($id, $memberIds, true)) {
+                continue;
+            }
+
+            // The "@Name" must really be in the message text.
+            if (!str_contains($body, '@' . $name)) {
+                continue;
+            }
+
+            $seen[$id] = true;
+
+            $mentions[] = ['user_id' => $id, 'name' => $name];
+        }
+
+        $mentionAll = $request->boolean('mention_all')
+            && str_contains($body, '@everyone')
+            && $this->isGroupAdmin($chat, $senderId);
+
+        return [$mentions, $mentionAll];
+    }
+
+    // ============================================================
     // FORWARD A MESSAGE
     // ============================================================
 
@@ -518,6 +597,7 @@ class MessageController extends Controller
             ], 422);
         }
 
+        // (Mentions are NOT copied: a forwarded message tags nobody.)
         $message = Message::create([
             'chat_id' => $chat->id,
             'sender_id' => $userId,
@@ -868,6 +948,9 @@ class MessageController extends Controller
             // The quoted Update card goes too. (For a tagged status this
             // also stops non-contacts of the owner from opening it.)
             'update_preview' => null,
+            // A deleted message tags nobody any more.
+            'mentions' => null,
+            'mention_all' => false,
         ]);
 
         // --------------------------------------------------------
@@ -1469,10 +1552,25 @@ class MessageController extends Controller
         // (store() saves plain text and the model encrypts it, so we
         // do the same here.)
         if ($newBody !== $message->body) {
-            $message->update([
+            $changes = [
                 'body' => $newBody,
                 'is_edited' => true,
-            ]);
+            ];
+
+            // Tags whose "@Name" was edited out of the text are dropped
+            // (nobody is notified again by an edit).
+            if (!empty($message->mentions)) {
+                $changes['mentions'] = array_values(array_filter(
+                    $message->mentions,
+                    fn ($m) => str_contains($newBody, '@' . ($m['name'] ?? ''))
+                )) ?: null;
+            }
+
+            if ($message->mention_all && !str_contains($newBody, '@everyone')) {
+                $changes['mention_all'] = false;
+            }
+
+            $message->update($changes);
         }
 
         // Same relations store() loads, so the app gets the same shape.
@@ -1714,6 +1812,21 @@ class MessageController extends Controller
             $preview = 'Replied to your update: ' . $preview;
         }
 
+        // @MENTIONS: who was tagged in this group message. "@everyone"
+        // tags every member except the sender.
+        $mentionAll = $isGroup && (bool) $message->mention_all;
+
+        $mentionedIds = [];
+
+        if ($isGroup) {
+            $mentionedIds = $mentionAll
+                ? $recipientIds->map(fn ($id) => (int) $id)->all()
+                : collect($message->mentions ?? [])
+                    ->pluck('user_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+        }
+
         foreach ($recipients as $recipient) {
             try {
                 // Show the name the RECIPIENT saved this person as
@@ -1724,10 +1837,20 @@ class MessageController extends Controller
 
                 $senderName = $savedName ?: $sender->name;
 
+                $isMentioned = in_array((int) $recipient->id, $mentionedIds, true);
+
                 // Private chat:  "marolizzy"        / "hello"
                 // Group chat:    "Group name"       / "marolizzy: hello"
+                // Tagged:        "Group name"       / "marolizzy mentioned you: hello"
                 $title = $isGroup ? ($chat->name ?: 'Group') : $senderName;
-                $body = $isGroup ? ($senderName . ': ' . $preview) : $preview;
+
+                if ($isMentioned) {
+                    $body = $senderName
+                        . ($mentionAll ? ' mentioned everyone: ' : ' mentioned you: ')
+                        . $preview;
+                } else {
+                    $body = $isGroup ? ($senderName . ': ' . $preview) : $preview;
+                }
 
                 // Total unread for this person — the number on the
                 // app icon.
@@ -1750,6 +1873,8 @@ class MessageController extends Controller
                     'sender_name' => (string) $senderName,
                     'sender_avatar' => (string) ($sender->avatar_url ?? ''),
                     'badge' => (string) $unread,
+                    // "1" when THIS person was tagged in the message.
+                    'mentioned' => $isMentioned ? '1' : '0',
                 ];
 
                 if (self::DATA_ONLY_PUSH) {
