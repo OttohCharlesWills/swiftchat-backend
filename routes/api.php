@@ -245,7 +245,7 @@ Route::middleware(['auth:sanctum', 'verified.user'])->group(function () {
     // ---- Joining by invite link (put these first) ----
     Route::get('/groups/join/{code}', [GroupController::class, 'previewInvite']);
     Route::post('/groups/join/{code}', [GroupController::class, 'join']);
-    Route::patch('/chats/{chat}/group/permissions', [GroupController::class, 'updatePermissions']);
+    Route::patch('/group/{chat}/permissions', [GroupController::class, 'updatePermissions']);
     
     // ---- Groups ----
     Route::post('/groups', [GroupController::class, 'store']);

@@ -19,6 +19,21 @@ use Kreait\Firebase\Messaging\AndroidConfig;
 use Kreait\Firebase\Messaging\CloudMessage;
 use Kreait\Laravel\Firebase\Facades\Firebase;
 
+// PATH: app/Http/Controllers/Api/GroupCallController.php
+// REPLACES your existing GroupCallController.php.
+//
+// WHAT CHANGED (group call does not ring):
+// - FIXED: the ringing push used type "incoming_call", which the app treats
+//   as a normal 1-to-1 call (wrong screen, and Accept goes to the wrong
+//   place). It now sends type "group_call", which the app already knows.
+// - FIXED: the stop-ringing push now uses type "group_call_cancelled".
+// - FIXED: "caller_name" is now the person who started the call, and
+//   "chat_name" is the group name (the app reads them that way).
+// - NEW: "chat_avatar", "starter_name", "chat_id" in the push.
+// - NEW: log lines so you can see in storage/logs/laravel.log who was rung,
+//   who had no fcm_token, and why a push failed.
+// Everything else is unchanged.
+
 /**
  * Group voice calls, peer-to-peer ("mesh"): every phone connects directly
  * to every other phone in the call. The server only keeps track of who is
@@ -477,9 +492,8 @@ class GroupCallController extends Controller
     /**
      * High-priority data push so phones ring even when the app is closed.
      *
-     * It deliberately uses type "incoming_call" (the same as 1-to-1 calls)
-     * with group = 1, so the app's existing incoming-call notification
-     * (full screen, Answer / Decline) works for group calls too.
+     * Type "group_call": the app shows its full-screen group ringing screen
+     * (Join / Decline) and opens the group call screen on Join.
      */
     protected function pushIncoming(GroupCall $call, array $inviteeIds): void
     {
@@ -494,26 +508,40 @@ class GroupCallController extends Controller
             ->whereNotNull('fcm_token')
             ->get();
 
+        Log::info('Group call ringing', [
+            'call' => $call->uuid,
+            'invited' => count($inviteeIds),
+            'with_fcm_token' => $users->count(),
+            'without_fcm_token' => array_values(array_diff(
+                array_map('intval', $inviteeIds),
+                $users->pluck('id')->map(fn ($id) => (int) $id)->all()
+            )),
+        ]);
+
         // The name each invited person saved the caller under.
         $saved = Contact::whereIn('user_id', $inviteeIds)
             ->where('contact_user_id', $starter->id)
             ->pluck('saved_name', 'user_id');
 
+        $groupName = (string) ($chat?->name ?: 'Group call');
+        $groupAvatar = (string) ($chat?->avatar_url ?? '');
+
         foreach ($users as $invitee) {
-            $starterName = $saved[$invitee->id] ?? $starter->name;
+            $starterName = (string) ($saved[$invitee->id] ?? $starter->name);
 
             $this->sendPush($invitee, [
-                'type' => 'incoming_call',
+                'type' => 'group_call',
                 'group' => '1',
-                'call_id' => $call->uuid,
-                'caller_id' => (string) $starter->id,
-                // Shown as the title: the group's name.
-                'caller_name' => (string) ($chat?->name ?: 'Group call'),
-                // Shown in the text: who started it.
-                'group_caller' => (string) $starterName,
-                'caller_avatar' => '',
+                'call_id' => (string) $call->uuid,
                 'chat_id' => (string) $call->chat_id,
-                'chat_name' => (string) ($chat?->name ?? ''),
+                // The group's name (big title on the ringing screen).
+                'chat_name' => $groupName,
+                'chat_avatar' => $groupAvatar,
+                // Who started it (shown as "X is calling the group").
+                'caller_id' => (string) $starter->id,
+                'caller_name' => $starterName,
+                'starter_name' => $starterName,
+                'caller_avatar' => '',
                 'ring_seconds' => (string) config('calls.ring_seconds', 45),
             ]);
         }
@@ -532,9 +560,10 @@ class GroupCallController extends Controller
 
         foreach ($users as $user) {
             $this->sendPush($user, [
-                'type' => 'call_cancelled',
+                'type' => 'group_call_cancelled',
                 'group' => '1',
-                'call_id' => $call->uuid,
+                'call_id' => (string) $call->uuid,
+                'chat_id' => (string) $call->chat_id,
                 'reason' => (string) ($call->end_reason ?? 'answered'),
             ]);
         }
@@ -551,9 +580,18 @@ class GroupCallController extends Controller
                 ]));
 
             Firebase::messaging()->send($message);
+
+            Log::info('Group call push sent', [
+                'user_id' => $user->id,
+                'type' => $data['type'] ?? null,
+            ]);
         } catch (NotFound $e) {
             // Dead token (app reinstalled): clear it.
             $user->update(['fcm_token' => null]);
+
+            Log::warning('Group call push: dead token cleared', [
+                'user_id' => $user->id,
+            ]);
         } catch (\Throwable $e) {
             Log::warning('Group call push failed', [
                 'user_id' => $user->id,
