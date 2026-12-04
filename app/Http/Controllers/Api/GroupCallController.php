@@ -12,6 +12,7 @@ use App\Models\GroupCallParticipant;
 use App\Models\User;
 use App\Services\IceService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Kreait\Firebase\Exception\Messaging\NotFound;
@@ -32,6 +33,8 @@ use Kreait\Laravel\Firebase\Facades\Firebase;
 // - NEW: "chat_avatar", "starter_name", "chat_id" in the push.
 // - NEW: log lines so you can see in storage/logs/laravel.log who was rung,
 //   who had no fcm_token, and why a push failed.
+// - NEW: ring() = "Ring everyone" / ring chosen people from inside a call.
+//   Add the route:  Route::post('/group-calls/{call}/ring', [GroupCallController::class, 'ring']);
 // Everything else is unchanged.
 
 /**
@@ -379,6 +382,120 @@ class GroupCallController extends Controller
         }
 
         return response()->json(['call' => $call->toApi($user)]);
+    }
+
+    // ============================================================
+    // RING PEOPLE AGAIN (the "Ring everyone" card in the group chat)
+    // ============================================================
+
+    /**
+     * POST /group-calls/{call}/ring   { user_ids?: [int, ...] }
+     *
+     * Someone who is IN the call rings people who are not: everyone who
+     * has not joined (no user_ids), or only the chosen people (max 50).
+     */
+    public function ring(Request $request, GroupCall $call)
+    {
+        $user = $request->user();
+
+        $data = $request->validate([
+            'user_ids' => 'nullable|array|max:50',
+            'user_ids.*' => 'integer',
+        ]);
+
+        $chat = Chat::findOrFail($call->chat_id);
+
+        $this->authorizeMember($user, $chat);
+
+        abort_unless($call->status === 'active', 409, 'The call is over.');
+
+        abort_unless(
+            in_array((int) $user->id, $this->joinedIds($call), true),
+            403,
+            'Join the call first.'
+        );
+
+        $chosen = collect($data['user_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        // "Ring everyone": also pick up people who were added to the group
+        // after the call started.
+        if ($chosen->isEmpty()) {
+            $known = GroupCallParticipant::where('group_call_id', $call->id)
+                ->pluck('user_id')
+                ->map(fn ($id) => (int) $id);
+
+            $chat->participants()
+                ->pluck('user_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->diff($known)
+                ->each(function ($memberId) use ($call) {
+                    GroupCallParticipant::create([
+                        'group_call_id' => $call->id,
+                        'user_id' => $memberId,
+                        'status' => 'invited',
+                    ]);
+                });
+        }
+
+        $query = GroupCallParticipant::where('group_call_id', $call->id)
+            ->where('status', '!=', 'joined')
+            ->where('user_id', '!=', $user->id);
+
+        if ($chosen->isNotEmpty()) {
+            $query->whereIn('user_id', $chosen->all());
+        }
+
+        $targets = $query->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if (empty($targets)) {
+            return response()->json([
+                'rung' => 0,
+                'message' => 'Everyone is already in the call.',
+            ]);
+        }
+
+        // The same person is not rung again within 20 seconds.
+        $toRing = [];
+
+        foreach ($targets as $id) {
+            if (Cache::add("group_call_ring:{$call->id}:{$id}", 1, now()->addSeconds(20))) {
+                $toRing[] = $id;
+            }
+        }
+
+        if (empty($toRing)) {
+            return response()->json([
+                'rung' => 0,
+                'message' => 'They were just rung. Try again in a few seconds.',
+            ]);
+        }
+
+        // Back to "invited": the phone treats it as a fresh incoming call.
+        GroupCallParticipant::where('group_call_id', $call->id)
+            ->whereIn('user_id', $toRing)
+            ->update(['status' => 'invited', 'left_at' => null]);
+
+        $call = $call->fresh(self::RELOAD);
+
+        $this->broadcastTo($call, 'group_call.incoming', $toRing);
+        $this->pushIncoming($call, $toRing);
+
+        // People already in the call see them as "Ringing..." again.
+        $this->broadcastTo($call, 'group_call.updated', $this->joinedIds($call));
+
+        $count = count($toRing);
+
+        return response()->json([
+            'rung' => $count,
+            'user_ids' => $toRing,
+            'message' => $count === 1 ? 'Ringing 1 person...' : "Ringing $count people...",
+        ]);
     }
 
     // ============================================================

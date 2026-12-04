@@ -286,7 +286,7 @@ Route::post('/group-calls/{call}/join', [GroupCallController::class, 'join']);
 Route::post('/group-calls/{call}/decline', [GroupCallController::class, 'decline']);
 Route::post('/group-calls/{call}/leave', [GroupCallController::class, 'leave']);
 Route::post('/group-calls/{call}/signal', [GroupCallController::class, 'signal']);
-
+Route::post('/group-calls/{call}/ring', [GroupCallController::class, 'ring']);
 });
 
 
