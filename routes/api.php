@@ -22,12 +22,14 @@ use App\Http\Controllers\Api\GroupCallController;
 use App\Http\Controllers\Api\GroupController;
 use App\Http\Controllers\Api\FontLibraryController;
 use App\Http\Controllers\Api\ScheduledMessageController;
+use App\Http\Controllers\Api\MarketController;
+use App\Http\Controllers\Api\PresenceController;
 
 Route::get('/app-version', function () {
     return response()->json([
         'version' => '1.0.0',
-        'version_code' => 27,
-        'download_url' => 'https://wixchatweb.com/downloads/swiftchat-1.0.0+27.apk',
+        'version_code' => 28,
+        'download_url' => 'https://wixchatweb.com/downloads/swiftchat-1.0.0+28.apk',
         'message' => 'Please update to access new features.',
     ]);
 });
@@ -287,6 +289,42 @@ Route::post('/group-calls/{call}/decline', [GroupCallController::class, 'decline
 Route::post('/group-calls/{call}/leave', [GroupCallController::class, 'leave']);
 Route::post('/group-calls/{call}/signal', [GroupCallController::class, 'signal']);
 Route::post('/group-calls/{call}/ring', [GroupCallController::class, 'ring']);
-});
 
+
+
+
+
+// MARKET ROUTEs
+Route::get('config', [MarketController::class, 'config']);
+    Route::get('status', [MarketController::class, 'status']);
+    Route::post('store/activate', [MarketController::class, 'activate']);
+    Route::post('store/deactivate', [MarketController::class, 'deactivate']);
+
+    Route::post('brand', [MarketController::class, 'saveBrand']);
+    Route::get('brands/{user}', [MarketController::class, 'brand'])->whereNumber('user');
+
+    Route::get('wallet', [MarketController::class, 'walletInfo']);
+    Route::post('wallet/deposit', [MarketController::class, 'depositInit']);
+    Route::post('wallet/verify', [MarketController::class, 'depositVerify']);
+
+    Route::post('ads', [MarketController::class, 'createAd']);
+    Route::get('ads/mine', [MarketController::class, 'myAds']);
+    Route::get('ads/feed', [MarketController::class, 'feed']);
+
+    Route::post('viewer-location', [MarketController::class, 'setViewerLocation']);
+
+
+
+// ROUTE FOR MARKETPLACE
+Route::post('/presence/heartbeat', [PresenceController::class, 'heartbeat']);
+Route::get('/chats/{chatId}/presence', [PresenceController::class, 'presence']);
+Route::post('/chats/{chatId}/typing', [PresenceController::class, 'typing']);
+
+Route::get('/blocks', [PresenceController::class, 'blocked']);
+Route::post('/users/{userId}/block', [PresenceController::class, 'block']);
+Route::post('/users/{userId}/unblock', [PresenceController::class, 'unblock']);
+
+Route::get('/settings/last-seen', [PresenceController::class, 'getLastSeenSetting']);
+Route::post('/settings/last-seen', [PresenceController::class, 'setLastSeenSetting']);
+});
 

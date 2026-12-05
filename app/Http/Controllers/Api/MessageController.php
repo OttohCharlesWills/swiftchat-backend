@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Events\MessageDeleted;
 use App\Events\NewMessage;
 use App\Http\Controllers\Controller;
+use App\Models\Block;
 use App\Models\Chat;
 use App\Models\Contact;
 use App\Models\Group;
@@ -231,6 +232,18 @@ class MessageController extends Controller
         $chat = Chat::findOrFail($chatId);
 
         $this->authorizeParticipant($request, $chat);
+
+        // --------------------------------------------------------
+        // BLOCKED CONTACTS
+        // --------------------------------------------------------
+        //
+        // In a private chat, nobody can send a message once either person
+        // has blocked the other.
+        //
+
+        if ($blocked = $this->blockedResponse($request, $chat)) {
+            return $blocked;
+        }
 
         // --------------------------------------------------------
         // FORWARDING
@@ -482,6 +495,46 @@ class MessageController extends Controller
         }
 
         return response()->json($message, 201);
+    }
+
+    // ============================================================
+    // BLOCKED CONTACTS
+    // ============================================================
+
+    /**
+     * Private chats only: returns an error answer when either person has
+     * blocked the other, or null when sending is allowed.
+     */
+    private function blockedResponse(Request $request, Chat $chat)
+    {
+        if (($chat->type ?? 'private') === 'group') {
+            return null;
+        }
+
+        $me = (int) $request->user()->id;
+
+        $otherId = $chat->participants()
+            ->where('user_id', '!=', $me)
+            ->value('user_id');
+
+        // Your own "Saved messages" chat.
+        if (!$otherId) {
+            return null;
+        }
+
+        if (Block::between($me, (int) $otherId)) {
+            return response()->json([
+                'message' => 'You blocked this contact. Unblock them to send messages.',
+            ], 403);
+        }
+
+        if (Block::between((int) $otherId, $me)) {
+            return response()->json([
+                'message' => 'You cannot send messages to this contact.',
+            ], 403);
+        }
+
+        return null;
     }
 
     // ============================================================

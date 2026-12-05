@@ -43,6 +43,8 @@ return new class extends Migration
 
             // Privacy settings
             $table->string('last_seen_visibility')->default('everyone'); // everyone, contacts, nobody
+            $table->timestamp('last_seen_at')->nullable()->default(null);
+            $table->boolean('show_last_seen')->default(true);
             $table->string('profile_photo_visibility')->default('everyone');
             $table->boolean('read_receipts_enabled')->default(true);
 
