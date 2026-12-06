@@ -895,20 +895,23 @@ class GroupController extends Controller
         ];
     }
 
-    public function updatePermissions(Request $request, Chat $chat)
-    {
-        abort_unless($chat->type === 'group', 404);
+public function updatePermissions(Request $request, Chat $chat)
+{
+    abort_unless($chat->type === 'group', 404);
 
-        // use whatever you already use for "is this user an admin/owner?"
-        abort_unless($this->isGroupAdmin($chat, $request->user()), 403, 'Only group admins can change this.');
+    abort_unless($this->isGroupAdmin($chat, $request->user()), 403, 'Only group admins can change this.');
 
-        $data = $request->validate([
-            'allow_status_tag' => ['required', 'boolean'],
-        ]);
+    $data = $request->validate([
+        'allow_status_tag' => ['required', 'boolean'],
+    ]);
 
-        $chat->update(['allow_status_tag' => $data['allow_status_tag']]);
+    // Set directly instead of update(): if allow_status_tag is missing from
+    // Chat's $fillable, update() silently saves nothing and the switch
+    // would flip back the next time the page loads.
+    $chat->allow_status_tag = $data['allow_status_tag'];
+    $chat->save();
 
-        // same shape the other group endpoints return, so the app can merge it
-        return response()->json(['group' => $this->groupPayload($chat->fresh(), $request->user())]);
-    }
+    // same shape the other group endpoints return, so the app can merge it
+    return response()->json(['group' => $this->groupPayload($chat->fresh(), $request->user())]);
+}
 }

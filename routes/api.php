@@ -247,8 +247,9 @@ Route::middleware(['auth:sanctum', 'verified.user'])->group(function () {
     // ---- Joining by invite link (put these first) ----
     Route::get('/groups/join/{code}', [GroupController::class, 'previewInvite']);
     Route::post('/groups/join/{code}', [GroupController::class, 'join']);
-    Route::patch('/group/{chat}/permissions', [GroupController::class, 'updatePermissions']);
-    
+    Route::match(['post', 'patch'], '/groups/{chat}/permissions', [GroupController::class, 'updatePermissions']);
+    Route::match(['post', 'patch'], '/group/{chat}/permissions', [GroupController::class, 'updatePermissions']); // keeps the singular URL working too
+        
     // ---- Groups ----
     Route::post('/groups', [GroupController::class, 'store']);
     Route::get('/groups/{chatId}', [GroupController::class, 'show'])->whereNumber('chatId');
