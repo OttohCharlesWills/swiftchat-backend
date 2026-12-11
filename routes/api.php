@@ -296,7 +296,8 @@ Route::post('/group-calls/{call}/ring', [GroupCallController::class, 'ring']);
 
 
 // MARKET ROUTES
-Route::get('config', [MarketController::class, 'config']);
+Route::prefix('market')->group(function () {
+    Route::get('config', [MarketController::class, 'config']);
     Route::get('status', [MarketController::class, 'status']);
     Route::post('store/activate', [MarketController::class, 'activate']);
     Route::post('store/deactivate', [MarketController::class, 'deactivate']);
@@ -313,8 +314,7 @@ Route::get('config', [MarketController::class, 'config']);
     Route::get('ads/feed', [MarketController::class, 'feed']);
 
     Route::post('viewer-location', [MarketController::class, 'setViewerLocation']);
-
-
+});
 
 // ROUTE FOR MARKETPLACE
 Route::post('/presence/heartbeat', [PresenceController::class, 'heartbeat']);
