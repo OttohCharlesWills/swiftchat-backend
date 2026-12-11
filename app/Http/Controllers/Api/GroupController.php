@@ -129,6 +129,43 @@ class GroupController extends Controller
     }
 
     // ============================================================
+    // GROUP PERMISSIONS (currently: allow tagging the group in a status)
+    // ============================================================
+    //
+    // POST|PATCH /groups/{chat}/permissions
+    // { "allow_status_tag": true|false }
+    // ============================================================
+
+    public function updatePermissions(Request $request, Chat $chat)
+    {
+        // Uses the same checks as every other admin-only action here.
+        [$chat, $group] = $this->loadGroup($request, $chat->id);
+
+        if (!$this->isAdmin($group, $request)) {
+            return $this->fail('Only group admins can change this.', 403);
+        }
+
+        $data = $request->validate([
+            'allow_status_tag' => ['required', 'boolean'],
+        ]);
+
+        // forceFill (not update): works even if allow_status_tag is not
+        // in Chat's $fillable.
+        $chat->forceFill([
+            'allow_status_tag' => (bool) $data['allow_status_tag'],
+        ])->save();
+
+        // Same shape the other group endpoints return, so the app can merge it.
+        return response()->json([
+            'group' => $this->present(
+                $chat->fresh(),
+                $group->fresh(),
+                (int) $request->user()->id
+            ),
+        ]);
+    }
+
+    // ============================================================
     // GROUP AVATAR
     // ============================================================
     //
@@ -891,27 +928,8 @@ class GroupController extends Controller
             'max_members' => self::MAX_MEMBERS,
             'invite_link_enabled' => (bool) $group->invite_link_enabled,
             'invite_link' => $group->invite_link_enabled ? $group->invite_link : null,
+            'allow_status_tag' => (bool) ($chat->allow_status_tag ?? true), // NEW
             'members' => $members,
         ];
     }
-
-public function updatePermissions(Request $request, Chat $chat)
-{
-    abort_unless($chat->type === 'group', 404);
-
-    abort_unless($this->isGroupAdmin($chat, $request->user()), 403, 'Only group admins can change this.');
-
-    $data = $request->validate([
-        'allow_status_tag' => ['required', 'boolean'],
-    ]);
-
-    // Set directly instead of update(): if allow_status_tag is missing from
-    // Chat's $fillable, update() silently saves nothing and the switch
-    // would flip back the next time the page loads.
-    $chat->allow_status_tag = $data['allow_status_tag'];
-    $chat->save();
-
-    // same shape the other group endpoints return, so the app can merge it
-    return response()->json(['group' => $this->groupPayload($chat->fresh(), $request->user())]);
-}
 }
