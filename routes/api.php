@@ -295,7 +295,7 @@ Route::post('/group-calls/{call}/ring', [GroupCallController::class, 'ring']);
 
 
 
-// MARKET ROUTEs
+// MARKET ROUTES
 Route::get('config', [MarketController::class, 'config']);
     Route::get('status', [MarketController::class, 'status']);
     Route::post('store/activate', [MarketController::class, 'activate']);
