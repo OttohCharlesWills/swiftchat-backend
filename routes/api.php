@@ -28,8 +28,8 @@ use App\Http\Controllers\Api\PresenceController;
 Route::get('/app-version', function () {
     return response()->json([
         'version' => '1.0.0',
-        'version_code' => 28,
-        'download_url' => 'https://wixchatweb.com/downloads/swiftchat-1.0.0+28.apk',
+        'version_code' => 29,
+        'download_url' => 'https://wixchatweb.com/downloads/swiftchat-1.0.0+29.apk',
         'message' => 'Please update to access new features.',
     ]);
 });
